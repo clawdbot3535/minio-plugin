@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; padding: 16px; background: #f5f5f5; }
+    h2 { font-size: 14px; margin-bottom: 12px; color: #333; }
+    .section { background: white; padding: 16px; border-radius: 8px; margin-bottom: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+    label { display: block; font-size: 12px; color: #666; margin-bottom: 4px; }
+    input, select { width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px; font-size: 13px; margin-bottom: 10px; }
+    input:focus, select:focus { outline: none; border-color: #0d99ff; }
+    button { width: 100%; padding: 10px; background: #0d99ff; color: white; border: none; border-radius: 6px; font-size: 14px; cursor: pointer; font-weight: 500; }
+    button:hover { background: #0b85e0; }
+    button:disabled { background: #ccc; cursor: not-allowed; }
+    .row { display: flex; gap: 8px; }
+    .row > div { flex: 1; }
+    .asset-list { max-height: 200px; overflow-y: auto; }
+    .asset-item { padding: 8px; border-bottom: 1px solid #eee; font-size: 13px; display: flex; justify-content: space-between; }
+    .asset-item:last-child { border-bottom: none; }
+    .status { font-size: 12px; padding: 8px; border-radius: 4px; margin-top: 8px; }
+    .status.success { background: #e6f7e6; color: #2d7a2d; }
+    .status.error { background: #ffe6e6; color: #c00; }
+    .status.uploading { background: #fff3cd; color: #856404; }
+  </style>
+</head>
+<body>
+  <div class="section">
+    <h2>S3 Konfiguration</h2>
+    <label>Endpoint</label>
+    <input id="endpoint" value="http://localhost" />
+    <div class="row">
+      <div>
+        <label>Port</label>
+        <input id="port" type="number" value="9000" />
+      </div>
+      <div>
+        <label>SSL</label>
+        <select id="useSSL">
+          <option value="false">Nein (HTTP)</option>
+          <option value="true">Ja (HTTPS)</option>
+        </select>
+      </div>
+    </div>
+    <label>Access Key</label>
+    <input id="accessKey" value="minioadmin" />
+    <label>Secret Key</label>
+    <input id="secretKey" type="password" value="minioadmin" />
+    <label>Bucket</label>
+    <input id="bucket" value="figma-assets" />
+    <label>Region</label>
+    <input id="region" value="us-east-1" />
+    <label>Pfad (optional)</label>
+    <input id="path" placeholder="z.B. icons/ oder logos/" />
+  </div>
+
+  <div class="section">
+    <h2>Assets</h2>
+    <div id="assetList" class="asset-list"></div>
+  </div>
+
+  <div class="section">
+    <button id="uploadBtn" disabled>Hochladen</button>
+    <div id="status"></div>
+  </div>
+
+  <script>
+    var assets = []
+    var uploadBtn = document.getElementById("uploadBtn")
+    var assetList = document.getElementById("assetList")
+    var status = document.getElementById("status")
+
+    window.onmessage = function(event) {
+      var msg = event.data.pluginMessage
+      if (msg.type === "assets") {
+        assets = msg.assets
+        assetList.innerHTML = assets.map(function(a) {
+          return '<div class="asset-item"><span>' + a.name + '.' + a.format + '</span><span>' + (a.bytes.length / 1024).toFixed(1) + ' KB</span></div>'
+        }).join("")
+        uploadBtn.disabled = false
+      }
+    }
+
+    function setStatus(text, type) {
+      status.className = "status " + type
+      status.textContent = text
+    }
+
+    uploadBtn.onclick = function() {
+      var config = {
+        endpoint: document.getElementById("endpoint").value.replace(/^https?:\/\//, "").replace(/\/$/, ""),
+        port: parseInt(document.getElementById("port").value),
+        useSSL: document.getElementById("useSSL").value === "true",
+        accessKey: document.getElementById("accessKey").value,
+        secretKey: document.getElementById("secretKey").value,
+        bucket: document.getElementById("bucket").value,
+        region: document.getElementById("region").value,
+        path: document.getElementById("path").value
+      }
+      var proxyUrl = "http://localhost:3456"
+
+      if (!config.endpoint || !config.accessKey || !config.secretKey || !config.bucket) {
+        setStatus("Bitte alle Pflichtfelder ausfüllen", "error")
+        return
+      }
+
+      parent.postMessage({ pluginMessage: { type: "upload-start", count: assets.length } }, "*")
+
+      var successCount = 0
+      var idx = 0
+
+      function uploadNext() {
+        if (idx >= assets.length) {
+          setStatus(successCount + " Asset(s) erfolgreich hochgeladen!", "success")
+          parent.postMessage({ pluginMessage: { type: "upload-complete" } }, "*")
+          return
+        }
+        var asset = assets[idx]
+        idx++
+        var objectName = config.path + asset.name + "." + asset.format
+        var bytes = asset.bytes
+        var base64 = bytesToBase64(bytes)
+
+        var xhr = new XMLHttpRequest()
+        xhr.open("POST", proxyUrl + "/upload", true)
+        xhr.setRequestHeader("Content-Type", "application/json")
+        xhr.onload = function() {
+          if (xhr.status >= 200 && xhr.status < 300) {
+            successCount++
+            setStatus(successCount + "/" + assets.length + " hochgeladen...", "uploading")
+            uploadNext()
+          } else {
+            var err = "HTTP " + xhr.status
+            try { err += ": " + JSON.parse(xhr.responseText).error } catch (e) {}
+            setStatus("Fehler bei " + asset.name + ": " + err, "error")
+            parent.postMessage({ pluginMessage: { type: "upload-error", error: err } }, "*")
+          }
+        }
+        xhr.onerror = function() {
+          setStatus("Fehler bei " + asset.name + ": Verbindung zum Proxy fehlgeschlagen", "error")
+          parent.postMessage({ pluginMessage: { type: "upload-error", error: "Keine Verbindung zum Proxy" } }, "*")
+        }
+        var payload = JSON.parse(JSON.stringify({
+          config: config,
+          objectName: objectName,
+          base64: base64
+        }))
+        xhr.send(JSON.stringify(payload))
+      }
+
+      uploadNext()
+    }
+
+    function bytesToBase64(bytes) {
+      var binary = ""
+      for (var i = 0; i < bytes.length; i++) {
+        binary += String.fromCharCode(bytes[i])
+      }
+      return btoa(binary)
+    }
+  </script>
+</body>
+</html>

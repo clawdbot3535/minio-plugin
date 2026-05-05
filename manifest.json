@@ -1,0 +1,13 @@
+{
+  "name": "MinIO Asset Uploader",
+  "id": "minio-asset-uploader",
+  "api": "1.0.0",
+  "main": "code.js",
+  "ui": "ui.html",
+  "editorType": ["figma"],
+  "permissions": [],
+  "networkAccess": {
+    "allowedDomains": ["http://localhost:3456"],
+    "reasoning": "Required to connect to local MinIO proxy server"
+  }
+}
