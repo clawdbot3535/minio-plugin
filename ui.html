@@ -8,13 +8,11 @@
     h2 { font-size: 14px; margin-bottom: 12px; color: #333; }
     .section { background: white; padding: 16px; border-radius: 8px; margin-bottom: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
     label { display: block; font-size: 12px; color: #666; margin-bottom: 4px; }
-    input, select { width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px; font-size: 13px; margin-bottom: 10px; }
-    input:focus, select:focus { outline: none; border-color: #0d99ff; }
+    input { width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px; font-size: 13px; margin-bottom: 10px; }
+    input:focus { outline: none; border-color: #0d99ff; }
     button { width: 100%; padding: 10px; background: #0d99ff; color: white; border: none; border-radius: 6px; font-size: 14px; cursor: pointer; font-weight: 500; }
     button:hover { background: #0b85e0; }
     button:disabled { background: #ccc; cursor: not-allowed; }
-    .row { display: flex; gap: 8px; }
-    .row > div { flex: 1; }
     .asset-list { max-height: 200px; overflow-y: auto; }
     .asset-item { padding: 8px; border-bottom: 1px solid #eee; font-size: 13px; display: flex; justify-content: space-between; }
     .asset-item:last-child { border-bottom: none; }
@@ -26,32 +24,15 @@
 </head>
 <body>
   <div class="section">
-    <h2>S3 Konfiguration</h2>
-    <label>Endpoint</label>
-    <input id="endpoint" value="http://localhost" />
-    <div class="row">
-      <div>
-        <label>Port</label>
-        <input id="port" type="number" value="9000" />
-      </div>
-      <div>
-        <label>SSL</label>
-        <select id="useSSL">
-          <option value="false">Nein (HTTP)</option>
-          <option value="true">Ja (HTTPS)</option>
-        </select>
-      </div>
-    </div>
-    <label>Access Key</label>
-    <input id="accessKey" value="minioadmin" />
-    <label>Secret Key</label>
-    <input id="secretKey" type="password" value="minioadmin" />
-    <label>Bucket</label>
-    <input id="bucket" value="figma-assets" />
-    <label>Region</label>
-    <input id="region" value="us-east-1" />
+    <h2>SeaweedFS Filer</h2>
+    <label>Filer-URL (inkl. Schema und Port)</label>
+    <input id="filerUrl" placeholder="http://filer.example.com:8888" />
+    <label>Username</label>
+    <input id="username" />
+    <label>Passwort</label>
+    <input id="password" type="password" />
     <label>Pfad (optional)</label>
-    <input id="path" placeholder="z.B. icons/ oder logos/" />
+    <input id="path" placeholder="z.B. figma-assets/icons/" />
   </div>
 
   <div class="section">
@@ -68,95 +49,94 @@
     var assets = []
     var uploadBtn = document.getElementById("uploadBtn")
     var assetList = document.getElementById("assetList")
-    var status = document.getElementById("status")
+    var statusEl = document.getElementById("status")
+
+    function renderAssets(items) {
+      while (assetList.firstChild) assetList.removeChild(assetList.firstChild)
+      items.forEach(function(a) {
+        var row = document.createElement("div")
+        row.className = "asset-item"
+        var nameSpan = document.createElement("span")
+        nameSpan.textContent = a.name + "." + a.format
+        var sizeSpan = document.createElement("span")
+        sizeSpan.textContent = (a.bytes.length / 1024).toFixed(1) + " KB"
+        row.appendChild(nameSpan)
+        row.appendChild(sizeSpan)
+        assetList.appendChild(row)
+      })
+    }
 
     window.onmessage = function(event) {
       var msg = event.data.pluginMessage
       if (msg.type === "assets") {
         assets = msg.assets
-        assetList.innerHTML = assets.map(function(a) {
-          return '<div class="asset-item"><span>' + a.name + '.' + a.format + '</span><span>' + (a.bytes.length / 1024).toFixed(1) + ' KB</span></div>'
-        }).join("")
-        uploadBtn.disabled = false
+        renderAssets(assets)
+        uploadBtn.disabled = assets.length === 0
       }
     }
 
     function setStatus(text, type) {
-      status.className = "status " + type
-      status.textContent = text
+      statusEl.className = "status " + type
+      statusEl.textContent = text
     }
 
-    uploadBtn.onclick = function() {
-      var config = {
-        endpoint: document.getElementById("endpoint").value.replace(/^https?:\/\//, "").replace(/\/$/, ""),
-        port: parseInt(document.getElementById("port").value),
-        useSSL: document.getElementById("useSSL").value === "true",
-        accessKey: document.getElementById("accessKey").value,
-        secretKey: document.getElementById("secretKey").value,
-        bucket: document.getElementById("bucket").value,
-        region: document.getElementById("region").value,
-        path: document.getElementById("path").value
-      }
-      var proxyUrl = "http://localhost:3456"
+    function normalizePath(p) {
+      if (!p) return ""
+      if (p.startsWith("/")) p = p.slice(1)
+      if (p.length > 0 && !p.endsWith("/")) p += "/"
+      return p
+    }
 
-      if (!config.endpoint || !config.accessKey || !config.secretKey || !config.bucket) {
-        setStatus("Bitte alle Pflichtfelder ausfüllen", "error")
+    uploadBtn.onclick = async function() {
+      var filerUrl = document.getElementById("filerUrl").value.trim().replace(/\/$/, "")
+      var username = document.getElementById("username").value
+      var password = document.getElementById("password").value
+      var path = normalizePath(document.getElementById("path").value.trim())
+
+      if (!filerUrl || !username || !password) {
+        setStatus("Filer-URL, Username und Passwort sind erforderlich", "error")
         return
       }
 
+      uploadBtn.disabled = true
       parent.postMessage({ pluginMessage: { type: "upload-start", count: assets.length } }, "*")
 
+      var authHeader = "Basic " + btoa(username + ":" + password)
       var successCount = 0
-      var idx = 0
 
-      function uploadNext() {
-        if (idx >= assets.length) {
-          setStatus(successCount + " Asset(s) erfolgreich hochgeladen!", "success")
-          parent.postMessage({ pluginMessage: { type: "upload-complete" } }, "*")
+      for (var i = 0; i < assets.length; i++) {
+        var asset = assets[i]
+        var objectName = asset.name + "." + asset.format
+        var url = filerUrl + "/" + path + objectName
+        var body = new Uint8Array(asset.bytes)
+
+        try {
+          var response = await fetch(url, {
+            method: "PUT",
+            headers: {
+              "Authorization": authHeader,
+              "Content-Type": "image/png"
+            },
+            body: body
+          })
+          if (!response.ok) {
+            var errText = ""
+            try { errText = await response.text() } catch (e) {}
+            throw new Error("HTTP " + response.status + (errText ? ": " + errText.slice(0, 200) : ""))
+          }
+          successCount++
+          setStatus(successCount + "/" + assets.length + " hochgeladen...", "uploading")
+        } catch (e) {
+          var errMsg = e && e.message ? e.message : String(e)
+          setStatus("Fehler bei " + asset.name + ": " + errMsg, "error")
+          parent.postMessage({ pluginMessage: { type: "upload-error", error: errMsg } }, "*")
+          uploadBtn.disabled = false
           return
         }
-        var asset = assets[idx]
-        idx++
-        var objectName = config.path + asset.name + "." + asset.format
-        var bytes = asset.bytes
-        var base64 = bytesToBase64(bytes)
-
-        var xhr = new XMLHttpRequest()
-        xhr.open("POST", proxyUrl + "/upload", true)
-        xhr.setRequestHeader("Content-Type", "application/json")
-        xhr.onload = function() {
-          if (xhr.status >= 200 && xhr.status < 300) {
-            successCount++
-            setStatus(successCount + "/" + assets.length + " hochgeladen...", "uploading")
-            uploadNext()
-          } else {
-            var err = "HTTP " + xhr.status
-            try { err += ": " + JSON.parse(xhr.responseText).error } catch (e) {}
-            setStatus("Fehler bei " + asset.name + ": " + err, "error")
-            parent.postMessage({ pluginMessage: { type: "upload-error", error: err } }, "*")
-          }
-        }
-        xhr.onerror = function() {
-          setStatus("Fehler bei " + asset.name + ": Verbindung zum Proxy fehlgeschlagen", "error")
-          parent.postMessage({ pluginMessage: { type: "upload-error", error: "Keine Verbindung zum Proxy" } }, "*")
-        }
-        var payload = JSON.parse(JSON.stringify({
-          config: config,
-          objectName: objectName,
-          base64: base64
-        }))
-        xhr.send(JSON.stringify(payload))
       }
 
-      uploadNext()
-    }
-
-    function bytesToBase64(bytes) {
-      var binary = ""
-      for (var i = 0; i < bytes.length; i++) {
-        binary += String.fromCharCode(bytes[i])
-      }
-      return btoa(binary)
+      setStatus(successCount + " Asset(s) erfolgreich hochgeladen!", "success")
+      parent.postMessage({ pluginMessage: { type: "upload-complete" } }, "*")
     }
   </script>
 </body>

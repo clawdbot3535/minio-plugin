@@ -1,9 +1,0 @@
-{
-  "name": "figma-minio-proxy",
-  "version": "1.0.0",
-  "main": "proxy-server.js",
-  "dependencies": {
-    "express": "^4.18.2",
-    "minio": "^7.1.3"
-  }
-}

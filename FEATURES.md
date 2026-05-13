@@ -2,10 +2,10 @@
 
 ## Current Features
 
-- [x] Elemente aus Figma als PNG exportieren
-- [x] Upload zu S3-kompatiblen Diensten (MinIO, AWS S3, R2, etc.)
-- [x] UI-Konfiguration (Endpoint, Keys, Bucket, Region)
-- [x] CORS-fähiger Proxy-Server
+- [x] Elemente aus Figma als PNG exportieren (2x)
+- [x] Direkt-Upload zu SeaweedFS Filer (ohne Proxy)
+- [x] Basic Auth Authentifizierung
+- [x] UI-Konfiguration (Filer-URL, Auth, Pfad)
 
 ## Geplante Features
 
@@ -17,11 +17,11 @@
 
 ### Upload & Organisation
 
-- [ ] **LocalStorage-Speicherung** – letzte Config speichern, nicht jedes Mal eingeben
-- [ ] **Mehrere Profile** – verschiedene S3-Dienste als Profil abspeichern
-- [ ] **Auto-Bucket-Erstellung** – Bucket automatisch erstellen wenn nicht vorhanden
+- [ ] **Config-Save** – letzte Filer-Config via `figma.clientStorage` speichern
+- [ ] **Mehrere Profile** – verschiedene Filer-Endpoints als Profil abspeichern
 - [ ] **Ordnerstruktur** – nach Datum, Projekt oder Layer-Hierarchie organisieren
-- [ ] **Duplikat-Prüfung** – nur hochladen wenn Datei neu oder geändert
+- [ ] **Duplikat-Prüfung** – per `HEAD`-Request vor `PUT` checken ob Datei existiert
+- [ ] **Überschreib-Schutz** – Option, vorhandene Dateien nicht zu überschreiben
 - [ ] **Übersicht hochgeladener Dateien** – Liste mit URLs nach Upload
 
 ### UX Verbesserungen
@@ -30,17 +30,15 @@
 - [ ] **Vorschau der Export-Dateien** – Thumbnails vor Upload anzeigen
 - [ ] **Drag & Drop** – auch einzelne Bild-Files in Plugin ziehen können
 - [ ] **Keyboard Shortcuts** – Schnellauswahl von Skalierung/Format
+- [ ] **Auto-URL in Clipboard** – nach Upload Link automatisch kopieren
 
-### Server / Infrastruktur
+### Auth & Sicherheit
 
-- [ ] **Docker-Image für Proxy** – einzeiliger Start via `docker run`
-- [ ] **Presigned URLs** – direkte Uploads ohne Proxy (Client → MinIO via presigned URL)
-- [ ] **Batch-Export** – alle Elemente auf einer Page gleichzeitig
-- [ ] **Webhook nach Upload** – z.B. Slack-Notification oder CDN-Purge
+- [ ] **Token-Auth** – statt Basic Auth einen Bearer-Token unterstützen (für JWT-Setups)
+- [ ] **Credentials-Verschlüsselung** – Passwort nur verschlüsselt in `clientStorage`
 
 ### Weitere Ideen
 
-- [ ] **Auto-URLs in Clipboard** – nach Upload Link automatisch kopieren
-- [ ] **Design Tokens Export** – Farben, Spacing, etc. als JSON zu S3
-- [ ] **Git-Integration** – Assets zusätzlich zu Git Repo pushen
+- [ ] **Design Tokens Export** – Farben, Spacing, etc. als JSON zum Filer
 - [ ] **Versionierung** – automatische Versionsnummern in Dateinamen
+- [ ] **Webhook nach Upload** – z.B. Slack-Notification oder CDN-Purge

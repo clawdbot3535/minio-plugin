@@ -1,101 +1,57 @@
-# Figma S3/MinIO Asset Uploader
+# Figma → SeaweedFS Filer Uploader
 
-Figma Plugin um ausgewählte Elemente direkt als PNG zu S3-kompatiblen Diensten hochzuladen.
+Figma Plugin um ausgewählte Elemente direkt als PNG zu einem SeaweedFS Filer hochzuladen.
 
-## Unterstützte Dienste
+Upload geht **direkt** vom Plugin an den Filer — kein Proxy, kein Docker, kein Node-Prozess.
 
-- MinIO
-- AWS S3
-- Cloudflare R2
-- DigitalOcean Spaces
-- Backblaze B2
-- Alle S3-kompatiblen Services
+---
+
+## Voraussetzungen
+
+- **Figma Desktop App** (die Web-Version blockiert beliebige Custom-Endpoints)
+- Ein erreichbarer **SeaweedFS Filer** mit:
+  - **CORS** aktiviert (z.B. `weed filer -cors.allowed_origins='*'`)
+  - **Basic Auth** (typisch via Reverse Proxy wie Caddy/nginx/Traefik vor dem Filer)
 
 ---
 
 ## Installation
 
-### Voraussetzung
-
-- **Node.js** (v18+) installiert
-- **Figma Desktop App** (die Web-Version blockiert localhost-Verbindungen)
-- Ein laufender **S3/MinIO Server**
-
-### 1. Proxy-Server starten
-
-```bash
-# In den Plugin-Ordner wechseln
-cd figma-minio-plugin
-
-# Abhängigkeiten installieren
-npm install
-
-# Proxy-Server starten
-node proxy-server.js
-```
-
-Der Server läuft auf `http://localhost:3456`. Das Terminal-Fenster muss offen bleiben.
-
-### 2. MinIO starten (falls noch nicht vorhanden)
-
-```bash
-docker run -d \
-  -p 9000:9000 \
-  -p 9001:9001 \
-  --name minio \
-  -e MINIO_ROOT_USER=minioadmin \
-  -e MINIO_ROOT_PASSWORD=minioadmin \
-  -v ~/minio-data:/data \
-  minio/minio server /data --console-address ":9001"
-```
-
-- **API**: `http://localhost:9000`
-- **Console**: `http://localhost:9001`
-- Bucket erstellen über die Console oder mit `mc mb minio/assets`
-
-### 3. Plugin in Figma installieren
-
 1. **Figma Desktop App** öffnen
-2. Menü: **Plugins** → **Development** → **Import plugin from manifest...**
-3. `manifest.json` aus dem `figma-minio-plugin` Ordner auswählen
-4. Plugin erscheint unter **Plugins** → **MinIO Asset Uploader**
+2. **Plugins** → **Development** → **Import plugin from manifest...**
+3. `manifest.json` aus diesem Ordner auswählen
+4. Plugin erscheint unter **Plugins** → **SeaweedFS Filer Asset Uploader**
 
 ---
 
 ## Nutzung
 
 1. Ein oder mehrere Elemente in Figma auswählen (Layer, Frames, etc.)
-2. Plugin starten: **Plugins** → **MinIO Asset Uploader**
-3. S3 Konfiguration eingeben:
+2. Plugin starten: **Plugins** → **SeaweedFS Filer Asset Uploader**
+3. Konfigurieren:
 
-| Feld | MinIO (lokal) | AWS S3 | Cloudflare R2 |
-|------|---------------|--------|---------------|
-| Endpoint | `localhost` | `s3.amazonaws.com` | `<account>.r2.cloudflarestorage.com` |
-| Port | `9000` | `443` | `443` |
-| SSL | Nein (HTTP) | Ja (HTTPS) | Ja (HTTPS) |
-| Access Key | `minioadmin` | dein Key | dein Key |
-| Secret Key | `minioadmin` | dein Secret | dein Secret |
-| Bucket | `assets` | dein Bucket | dein Bucket |
-| Region | `us-east-1` | deine Region | `auto` |
+| Feld | Beispiel |
+|---|---|
+| Filer-URL | `http://filer.example.com:8888` |
+| Username | `figma` |
+| Passwort | `…` |
+| Pfad (optional) | `figma-assets/icons/` |
 
-4. Optionalen Pfad eingeben (z.B. `icons/`, `logos/`, `2024/spring/`)
-5. **Hochladen** klicken
+4. **Hochladen** klicken
 
-Die Elemente werden als PNG (2x Skalierung) hochgeladen.
+Jedes Element wird als PNG (2x Skalierung) per `PUT` zum Pfad `<filer-url>/<pfad>/<layer-name>.png` geschrieben. Der `Authorization: Basic …` Header wird im Plugin aus Username + Passwort gebildet.
 
 ---
 
 ## Struktur
 
 ```
-figma-minio-plugin/
-├── manifest.json      # Figma Plugin Manifest
-├── code.js            # Plugin Code (Exportiert Nodes als PNG)
-├── ui.html            # UI für Konfiguration + Upload
-├── proxy-server.js    # Node.js Proxy für S3 Upload
-├── package.json       # Dependencies
-├── FEATURES.md        # Feature Roadmap
-└── README.md          # Diese Datei
+.
+├── manifest.json    # Figma Plugin Manifest
+├── code.js          # Exportiert Nodes als PNG-Bytes (im Figma-Sandbox-Kontext)
+├── ui.html          # UI + Upload-Logik (Basic Auth via fetch)
+├── FEATURES.md      # Feature Roadmap
+└── README.md
 ```
 
 ---
@@ -103,42 +59,32 @@ figma-minio-plugin/
 ## Architektur
 
 ```
-┌─────────────┐     POST /upload      ┌──────────────┐     S3 API      ┌──────────────┐
-│             │  ──────────────────►   │              │  ────────────►  │              │
-│  Figma      │                       │  Proxy       │                 │  S3/MinIO    │
-│  Plugin     │  ◄──────────────────  │  Server      │  ◄───────────  │  Server      │
-│             │     JSON Response      │  (:3456)     │                 │  (:9000)     │
-└─────────────┘                       └──────────────┘                 └──────────────┘
+┌─────────────┐  PUT /pfad/datei.png (Basic Auth)  ┌──────────────┐
+│  Figma      │  ────────────────────────────────► │  SeaweedFS   │
+│  Plugin     │                                    │  Filer       │
+│  (UI iframe)│  ◄──────────────────────────────── │  (:8888)     │
+└─────────────┘             201 Created            └──────────────┘
 ```
 
-Warum ein Proxy? Figma Plugins haben keinen Zugriff auf die Web Crypto API, die für AWS Signature V4 nötig wäre. Der Proxy übernimmt die Authentifizierung.
+Kein Proxy mehr nötig — der Filer braucht keine AWS-Signaturen (anders als S3/MinIO), also kann das Plugin den Upload selbst machen. CORS und Auth übernimmt der Filer bzw. ein Reverse Proxy davor.
 
 ---
 
 ## Bekannte Einschränkungen
 
-- **Nur Desktop App**: Die Web-Version von Figma blockiert localhost-Verbindungen
-- **PNG nur**: Aktuell nur PNG-Export geplant (SVG, JPG in Zukunft)
-- **2x Skalierung**: Fest codiert, nicht konfigurierbar (geplant)
-- **Kein Config-Save**: Konfiguration muss bei jedem Upload eingegeben werden (geplant)
+- **Nur Desktop App**: Web-Version blockiert beliebige Endpoints
+- **PNG nur** (geplant: SVG, JPG, WebP)
+- **2x Skalierung** fest codiert
+- **Kein Config-Save** — Felder bei jedem Aufruf neu eingeben
 
 ---
 
 ## Troubleshooting
 
-### "Keine Verbindung zum Proxy"
-- Proxy mit `node proxy-server.js` gestartet?
-- Läuft er auf Port 3456?
-- Nutzt du die Figma Desktop App (nicht Web)?
-
-### "Bucket not found"
-- Bucket muss vorher in MinIO/AWS erstellt werden
-- MinIO Console: `http://localhost:9001` → Buckets → Create Bucket
-
-### "SignatureDoesNotMatch"
-- Access Key und Secret Key prüfen
-- Region korrekt eingestellt?
-
-### "HTTP 403: Access Denied"
-- Keys haben Schreibrechte auf den Bucket?
-- Bei MinIO: User-Rechte in der Console prüfen
+| Fehler | Ursache / Fix |
+|---|---|
+| `Failed to fetch` / `TypeError: Load failed` | Filer nicht erreichbar **oder** CORS fehlt. Test: `curl -i -X OPTIONS -H 'Origin: null' -H 'Access-Control-Request-Method: PUT' http://filer:8888/test` muss `Access-Control-Allow-Origin: *` (o.ä.) in der Antwort liefern |
+| HTTP 401 Unauthorized | Username/Passwort falsch oder Auth-Header wird vom Reverse Proxy nicht akzeptiert |
+| HTTP 403 Forbidden | User darf nicht in den Zielpfad schreiben |
+| HTTP 405 Method Not Allowed | Falscher SeaweedFS-Service angesprochen — der Filer hört auf Port `8888` (default), nicht Master (`9333`) oder Volume (`8080`) |
+| Preflight schlägt fehl | Der Reverse Proxy muss `OPTIONS`-Requests auch ohne Auth durchlassen und CORS-Header setzen |
